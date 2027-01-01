@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs::{self, Metadata};
+use std::fs::{self, DirEntry, Metadata};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -9,10 +9,10 @@ use std::sync::OnceLock;
 ///
 /// NTFS é case-insensitive, então `C:\Users\Matheus\Downloads` e
 /// `c:\users\matheus\downloads` são a mesma pasta. Comparar byte a byte
-/// deixaria um Known Folder escapar da classe A por diferença de caixa — e
-/// um escape aqui significa apagar uma pasta que o sistema esperava.
-fn fold(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+/// deixaria um Known Folder escapar da classe A por diferença de caixa.
+/// A igualdade de `PathBuf` compara componentes e ignora o separador final.
+fn fold(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
 }
 
 fn eq_ci(a: &OsStr, b: &OsStr) -> bool {
@@ -36,13 +36,13 @@ fn starts_with_ci(path: &Path, prefix: &Path) -> bool {
 
 /// Classe A: não apagar esta pasta, mas varrer dentro dela.
 pub struct ExactGuard {
-    paths: HashSet<String>,
+    paths: HashSet<PathBuf>,
 }
 
 impl ExactGuard {
     /// Known Folders resolvem uma vez só, não uma vez por raiz.
     pub fn new(volume_roots: &[PathBuf]) -> Self {
-        let mut paths: HashSet<String> = volume_roots.iter().map(|p| fold(p)).collect();
+        let mut paths: HashSet<PathBuf> = volume_roots.iter().map(|p| fold(p)).collect();
         for known in known_folders() {
             paths.insert(fold(&known));
         }
@@ -131,11 +131,7 @@ fn system_roots() -> &'static [PathBuf] {
 
 /// Classe B: podar a subárvore inteira, nunca descer.
 ///
-/// Pressupõe que quem chama já descartou reparse points — tanto o walk da
-/// varredura quanto a árvore da UI filtram `is_symlink()` antes de chegar
-/// aqui. Repetir a checagem custaria um `symlink_metadata` por diretório
-/// visitado, que numa varredura de disco inteiro é milhões de syscalls
-/// para um ramo que nunca dispara.
+/// A checagem do tipo de diretório fica com quem enumera ou valida o caminho.
 pub fn is_subtree_protected(path: &Path) -> bool {
     // Varre todos os componentes em vez de só `file_name`: mais defensivo
     // se algum dia esta função for chamada com um caminho interno de `.git`
@@ -191,6 +187,19 @@ fn is_plain_directory(metadata: &Metadata) -> bool {
     #[cfg(not(windows))]
     {
         metadata.is_dir()
+    }
+}
+
+pub fn entry_is_plain_directory(entry: &DirEntry) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        // O Rust usa os atributos já obtidos por read_dir, sem outra syscall.
+        // O bit de reparse point também cobre tags que is_symlink() ignora.
+        Ok(is_plain_directory(&entry.metadata()?))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(entry.file_type()?.is_dir())
     }
 }
 

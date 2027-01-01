@@ -14,6 +14,9 @@ A/                    A/
 
 O Folder Sweep resolve a cascata inteira numa passada só, percorrendo de baixo para cima.
 
+O [modelo formal da varredura](formal/README.md) descreve as propriedades
+verificadas em Lean e como reproduzir a verificação no Docker com WSL.
+
 ---
 
 ## Aviso

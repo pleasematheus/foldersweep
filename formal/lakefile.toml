@@ -1,0 +1,9 @@
+name = "foldersweep-formal"
+version = "1.0.0"
+defaultTargets = ["FolderSweep"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "FolderSweep"

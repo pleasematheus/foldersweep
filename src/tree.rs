@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::protect::is_subtree_protected;
+use crate::protect::{entry_is_plain_directory, is_subtree_protected};
 
 pub struct Node {
     pub path: PathBuf,
@@ -22,12 +22,7 @@ pub fn subdirectories(dir: &Path, depth: i32) -> Vec<Node> {
 
     let mut nodes: Vec<Node> = entries
         .flatten()
-        .filter(|entry| {
-            entry
-                .file_type()
-                .map(|t| t.is_dir() && !t.is_symlink())
-                .unwrap_or(false)
-        })
+        .filter(|entry| entry_is_plain_directory(entry).unwrap_or(false))
         .map(|entry| {
             let path = entry.path();
             Node {
