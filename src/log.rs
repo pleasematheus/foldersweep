@@ -56,7 +56,7 @@ impl SweepLog {
         write!(sink, "Iniciado em: {now}\r\n")?;
         write!(sink, "Caminhos marcados:\r\n")?;
         for root in roots {
-            write!(sink, "  {}\r\n", root.display())?;
+            write!(sink, "  {}\r\n", sanitize(&root.display().to_string()))?;
         }
         write!(sink, "\r\n")?;
         sink.flush()?;
@@ -140,9 +140,10 @@ impl SweepLog {
             return;
         };
 
+        let path_text = sanitize(&path.display().to_string());
         let written = match message {
-            Some(message) => write!(sink, "{tag}  {} — {message}\r\n", path.display()),
-            None => write!(sink, "{tag}  {}\r\n", path.display()),
+            Some(message) => write!(sink, "{tag}  {path_text} — {}\r\n", sanitize(message)),
+            None => write!(sink, "{tag}  {path_text}\r\n"),
         };
         if let Err(e) = written {
             self.give_up(e);
@@ -161,6 +162,30 @@ impl SweepLog {
             self.failed = Some(error.to_string());
         }
     }
+}
+
+/// Neutraliza caracteres de controle antes de o texto virar linha do log.
+///
+/// Os nomes que chegam aqui vêm do sistema de arquivos — não são escolhidos
+/// por ninguém de confiança. Um diretório criado com CR ou LF no nome
+/// (possível via caminhos `\\?\` ou pelo WSL) quebraria a linha no meio e
+/// forjaria entradas APAGADA/ANALISADA/ERRO de caminhos que nunca existiram;
+/// os demais controles (ESC, DEL, C1) manipulam a exibição em terminal.
+///
+/// O escape é uniforme `\xHH` — sem caso especial para CR/LF — porque `\r`
+/// textual já aparece em qualquer caminho com pasta começada por "r"
+/// (`D:\repos`, `D:\rust`), e o `\x0D` não colida com nada que um caminho
+/// comum produza. O escape preserva a informação em vez de descartá-la.
+fn sanitize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.push_str(&format!("\\x{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub fn now_text() -> String {
@@ -255,6 +280,38 @@ mod tests {
         // Sem `finish`: é exatamente o estado de uma varredura em andamento.
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains(r"APAGADA    D:\vazia"));
+
+        std::fs::remove_file(&file).ok();
+    }
+
+    #[test]
+    fn control_characters_cannot_forg_entries() {
+        let file = temp_file("controle");
+        let mut log = SweepLog::create(
+            &file,
+            &[PathBuf::from("D:\u{1B}[2Jraiz")],
+            "2026-08-09 14:33:02",
+        )
+        .unwrap();
+
+        // Um CR no nome tenta fechar a linha e abrir uma entrada APAGADA
+        // falsa; um LF tenta o mesmo com ERRO; o ESC tentaria manipular o
+        // terminal em que o log for exibido. Nenhum vira linha própria.
+        log.record_deleted(Path::new("D:\\hostil\u{000D}APAGADA  D:\\falso"));
+        log.record_error(
+            Path::new("D:\\hostil\u{000A}ERRO  D:\\falso2"),
+            "linha 1\u{000A}linha 2",
+        );
+        log.flush();
+
+        let content = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = content.split("\r\n").collect();
+        assert_eq!(lines.iter().filter(|l| l.starts_with("APAGADA")).count(), 1);
+        assert_eq!(lines.iter().filter(|l| l.starts_with("ERRO")).count(), 1);
+        assert!(content.contains(r"D:\hostil\x0DAPAGADA  D:\falso"));
+        assert!(content.contains(r"D:\hostil\x0AERRO  D:\falso2 — linha 1\x0Alinha 2"));
+        assert!(content.contains(r"  D:\x1B[2Jraiz"));
+        assert!(!content.contains('\u{1B}'));
 
         std::fs::remove_file(&file).ok();
     }
