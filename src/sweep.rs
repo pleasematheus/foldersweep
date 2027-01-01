@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::log::SweepLog;
-use crate::protect::{ExactGuard, is_subtree_protected, validate_sweep_root};
+use crate::protect::{
+    ExactGuard, entry_is_plain_directory, is_subtree_protected, validate_sweep_root,
+};
 
 const THROTTLE: Duration = Duration::from_millis(100);
 
@@ -268,19 +270,13 @@ impl<F: FnMut(SweepStats, &Path, Duration)> Walker<'_, F> {
             };
             let path = entry.path();
 
-            let file_type = match entry.file_type() {
-                Ok(file_type) => file_type,
+            match entry_is_plain_directory(&entry) {
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(e) => {
                     self.fail(&path, &e);
                     continue;
                 }
-            };
-
-            // Arquivo, ou reparse point (junction/symlink) — nunca percorrido
-            // nem removido, mesmo que o atributo de diretório também esteja
-            // setado (caso das junctions no Windows).
-            if !file_type.is_dir() || file_type.is_symlink() {
-                continue;
             }
 
             // Conta antes da poda: uma pasta podada foi analisada, só não
@@ -629,6 +625,31 @@ mod tests {
         assert!(root.exists());
 
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn nested_selected_target_with_trailing_separator_survives() {
+        let root = temp_root("alvo-com-separador");
+        let inner = root.join("alvo-interno");
+        let child = inner.join("vazia");
+        fs::create_dir_all(&child).unwrap();
+
+        let roots = [root.clone(), inner.join("")];
+        let (stats, outcome, _) = sweep_all(
+            &roots,
+            &Cancellation::default(),
+            SweepLog::disabled(),
+            |_, _, _| {},
+            |_| {},
+        );
+        let inner_survived = inner.is_dir();
+        let child_survived = child.exists();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert!(inner_survived);
+        assert!(!child_survived);
+        assert_eq!(stats.deleted, 1);
+        assert_eq!(outcome, SweepOutcome::Completed);
     }
 
     #[test]
