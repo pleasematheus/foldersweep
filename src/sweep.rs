@@ -237,17 +237,18 @@ impl<F: FnMut(SweepStats, &Path, Duration)> Walker<'_, F> {
 
             // Borrow escopado a esta linha só, para a pilha ficar livre para
             // push/pop no resto do corpo.
-            let next = stack
-                .last_mut()
-                .expect("pilha não vazia: verificado na condição do while")
-                .entries
-                .next();
+            let Some(frame) = stack.last_mut() else {
+                break;
+            };
+            let next = frame.entries.next();
 
             let Some(entry) = next else {
                 // Diretório esgotado: os filhos já foram tratados, agora é a
                 // vez dele. A raiz não é removida — ela sai da pilha sem
                 // ninguém abaixo para chamar `finish_directory`.
-                let done = stack.pop().expect("pilha não vazia");
+                let Some(done) = stack.pop() else {
+                    break;
+                };
                 if !stack.is_empty() {
                     self.finish_directory(&done.path)?;
                 }
@@ -259,12 +260,10 @@ impl<F: FnMut(SweepStats, &Path, Duration)> Walker<'_, F> {
                 Err(e) => {
                     // A entrada com defeito não tem caminho próprio; o
                     // relatório aponta o diretório em que ela apareceu.
-                    let parent = stack
-                        .last()
-                        .expect("pilha não vazia: verificado na condição do while")
-                        .path
-                        .clone();
-                    self.fail(&parent, &e);
+                    let Some(parent) = stack.last() else {
+                        break;
+                    };
+                    self.fail(&parent.path, &e);
                     continue;
                 }
             };

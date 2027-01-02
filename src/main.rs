@@ -30,18 +30,21 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let rows: Rows = Rc::new(VecModel::from(
         disks::list_disks()
-            .iter()
-            .map(|disk| TreeRow {
-                path: disk.mount_point.display().to_string().into(),
-                name: disk.mount_point.display().to_string().into(),
-                detail: disk.label.clone().into(),
-                size_text: disk.size_text.clone().into(),
-                depth: 0,
-                expandable: true,
-                expanded: false,
-                selected: false,
-                protected: false,
-                removable: disk.removable,
+            .into_iter()
+            .map(|disk| {
+                let mount_point: SharedString = disk.mount_point.display().to_string().into();
+                TreeRow {
+                    path: mount_point.clone(),
+                    name: mount_point,
+                    detail: disk.label.into(),
+                    size_text: disk.size_text.into(),
+                    depth: 0,
+                    expandable: true,
+                    expanded: false,
+                    selected: false,
+                    protected: false,
+                    removable: disk.removable,
+                }
             })
             .collect::<Vec<_>>(),
     ));
@@ -108,7 +111,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let selection = selection.clone();
         let cancel_flag = cancel_flag.clone();
         move || {
-            let window = window_weak.unwrap();
+            let Some(window) = window_weak.upgrade() else {
+                return;
+            };
 
             let mut roots: Vec<PathBuf> = selection.borrow().iter().cloned().collect();
             if roots.is_empty() {
@@ -308,20 +313,23 @@ fn expand(rows: &Rows, index: usize, selection: &HashSet<PathBuf>) {
     }
 
     let new_rows: Vec<TreeRow> = children
-        .iter()
-        .map(|node| TreeRow {
-            path: node.path.display().to_string().into(),
-            name: node.name.clone().into(),
-            detail: SharedString::new(),
-            size_text: SharedString::new(),
-            depth: node.depth,
-            expandable: !node.protected,
-            expanded: false,
-            // Lida da seleção, não do estado anterior da linha: é isto que
-            // faz a marcação sobreviver a colapsar e reexpandir o pai.
-            selected: selection.contains(&node.path),
-            protected: node.protected,
-            removable: false,
+        .into_iter()
+        .map(|node| {
+            let selected = selection.contains(&node.path);
+            TreeRow {
+                path: node.path.display().to_string().into(),
+                name: node.name.into(),
+                detail: SharedString::new(),
+                size_text: SharedString::new(),
+                depth: node.depth,
+                expandable: !node.protected,
+                expanded: false,
+                // Lida da seleção, não do estado anterior da linha: é isto que
+                // faz a marcação sobreviver a colapsar e reexpandir o pai.
+                selected,
+                protected: node.protected,
+                removable: false,
+            }
         })
         .collect();
 
